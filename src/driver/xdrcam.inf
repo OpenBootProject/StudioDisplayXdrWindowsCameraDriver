@@ -1,0 +1,74 @@
+; Apple Studio Display camera: user-mode camera driver package.
+; Function driver is the inbox WinUSB; the camera itself is a Frame Server custom media source (xdrcamsrc.dll).
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = Camera
+ClassGuid   = {ca3e7ab9-b4c3-4ae6-8251-579ef933890f}
+Provider    = %Provider%
+CatalogFile = xdrcam.cat
+DriverVer   = 12/17/2026,1.12.0.0
+PnpLockdown = 1
+
+[Manufacturer]
+%Provider% = Models,NTamd64
+
+[Models.NTamd64]
+%DeviceDesc% = XdrCam, USB\VID_05AC&PID_1116&MI_00
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+xdrcamsrc.dll = 1
+hevcdec.dll = 1
+
+[DestinationDirs]
+XdrCam.CopyFiles = 13
+
+[XdrCam.NT]
+Include   = winusb.inf
+Needs     = WINUSB.NT
+CopyFiles = XdrCam.CopyFiles
+AddReg    = XdrCam.ComReg
+
+[XdrCam.CopyFiles]
+xdrcamsrc.dll
+hevcdec.dll
+
+[XdrCam.NT.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[XdrCam.NT.HW]
+AddReg = XdrCam.HW.AddReg
+
+[XdrCam.HW.AddReg]
+; first GUID: private interface for the test tool; the rest: camera categories that WinUSB enables for us
+HKR,,DeviceInterfaceGUIDs,0x00010000,"{B2D3E8A1-5C47-4F0A-9E21-7A6D40C1F3B9}","{E5323777-F976-4F5B-9B55-B94699C46E44}","{6994AD05-93EF-11D0-A3CC-00A0C9223196}","{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+
+[XdrCam.NT.Interfaces]
+AddInterface = {E5323777-F976-4F5B-9B55-B94699C46E44},,XdrCam.Interface
+AddInterface = {6994AD05-93EF-11D0-A3CC-00A0C9223196},,XdrCam.Interface
+AddInterface = {65E8773D-8F56-11D0-A3B9-00A0C9223196},,XdrCam.Interface
+
+[XdrCam.Interface]
+AddReg = XdrCam.Interface.AddReg, XdrCam.ComReg
+
+[XdrCam.Interface.AddReg]
+HKR,,CLSID,,{17CCA71B-ECD7-11D0-B908-00A0C9223196}
+HKR,,FriendlyName,,%DeviceDesc%
+HKR,,CustomCaptureSourceClsid,,%SrcClsid%
+
+[XdrCam.ComReg]
+HKR,Classes\CLSID\%SrcClsid%,,,%SrcDesc%
+HKR,Classes\CLSID\%SrcClsid%\InprocServer32,,0x00020000,"%13%\xdrcamsrc.dll"
+HKR,Classes\CLSID\%SrcClsid%\InprocServer32,ThreadingModel,,Both
+
+[Strings]
+Provider   = "XDR Camera Dev"
+DeviceDesc = "Studio Display Camera"
+DiskName   = "Studio Display Camera driver"
+SrcClsid   = "{7B1F3E52-9C4A-4D8E-A6B3-2F50C8D9E147}"
+SrcDesc    = "Studio Display Camera source"
+

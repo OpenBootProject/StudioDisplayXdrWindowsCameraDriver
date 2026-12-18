@@ -1,0 +1,117 @@
+name: Build signed installer
+
+# Runs on GitHub-hosted Windows runners (free for public repositories).
+# Secrets of this repository (set once; they are never printed and are not passed to pull requests from forks):
+#   DRIVER_SIGNING_PFX_B64  base64 of the signing .pfx      DRIVER_SIGNING_PFX_PASSWORD  its password
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: ver
+        shell: powershell
+        run: |
+          if ($env:GITHUB_REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') { $v = "$($Matches[1]).0" } else { $v = "0.0.0.$env:GITHUB_RUN_NUMBER" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          .\scripts\set-version.ps1 -Version $v
+
+      - name: Cache hevcdec.dll
+        id: hevc
+        uses: actions/cache@v4
+        with:
+          path: build/hevcdec.dll
+          key: hevcdec-ffmpeg-9.1-${{ hashFiles('src/decoder/hevcdec.c', 'scripts/build-hevcdec.sh') }}
+
+      - name: MSYS2
+        if: steps.hevc.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc make nasm diffutils curl xz
+
+      - name: Build hevcdec.dll (FFmpeg, HEVC only)
+        if: steps.hevc.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: bash scripts/build-hevcdec.sh
+
+      - name: Compiler environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Windows Driver Kit (Inf2Cat)
+        shell: powershell
+        run: |
+          $f = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter Inf2Cat.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $f) {
+            winget install --id Microsoft.WindowsWDK.10.0.26100 --silent --accept-package-agreements --accept-source-agreements
+            $f = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter Inf2Cat.exe | Select-Object -First 1
+          }
+          if (-not $f) { throw "Inf2Cat.exe not found" }
+          $f.DirectoryName >> $env:GITHUB_PATH
+          "Inf2Cat: $($f.FullName)"
+
+      - name: Inno Setup
+        shell: powershell
+        run: choco install innosetup -y --no-progress
+
+      - name: Signing key to a temporary file
+        shell: powershell
+        env:
+          PFX_B64: ${{ secrets.DRIVER_SIGNING_PFX_B64 }}
+        run: |
+          if (-not $env:PFX_B64) { throw "secret DRIVER_SIGNING_PFX_B64 is not available" }
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\signing.pfx", [Convert]::FromBase64String($env:PFX_B64))
+
+      - name: Build and sign the package
+        shell: cmd
+        env:
+          PFX_PASSWORD: ${{ secrets.DRIVER_SIGNING_PFX_PASSWORD }}
+        run: scripts\build.cmd "%CD%\build\hevcdec.dll" "%RUNNER_TEMP%\signing.pfx"
+
+      - name: Build and sign the installer
+        shell: cmd
+        env:
+          PFX_PASSWORD: ${{ secrets.DRIVER_SIGNING_PFX_PASSWORD }}
+        run: |
+          mkdir out
+          "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" /Qp /DAppVersion=${{ steps.ver.outputs.version }} /DRepoDir=%CD% /DOutDir=%CD%\out installer\setup.iss
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sign.ps1 -Pfx "%RUNNER_TEMP%\signing.pfx" -Files "%CD%\out\StudioDisplayXdrCamera-Setup-${{ steps.ver.outputs.version }}.exe"
+
+      - name: Check that the signature matches the public certificate in the repository
+        shell: powershell
+        run: |
+          $pub = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2((Resolve-Path certs\openboot-driver-signing.cer).Path)).Thumbprint
+          foreach ($f in (Get-ChildItem out\*.exe), (Get-ChildItem build\pkg\xdrcamsrc.dll), (Get-ChildItem build\pkg\xdrcam.cat)) {
+            $t = (Get-AuthenticodeSignature $f.FullName).SignerCertificate.Thumbprint
+            if ($t -ne $pub) { throw "$($f.Name) is signed by $t, expected $pub" }
+            "$($f.Name) ok"
+          }
+
+      - name: Remove the signing key
+        if: always()
+        shell: powershell
+        run: Remove-Item "$env:RUNNER_TEMP\signing.pfx" -Force -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudioDisplayXdrCamera-Setup-${{ steps.ver.outputs.version }}
+          path: out/*.exe
+
+      - name: Publish a release for tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$env:GITHUB_REF_NAME" (Get-ChildItem out\*.exe).FullName --title "$env:GITHUB_REF_NAME" --generate-notes

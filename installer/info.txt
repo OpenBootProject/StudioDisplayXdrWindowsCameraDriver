@@ -1,0 +1,12 @@
+﻿Studio Display XDR Camera Driver
+
+This installs a camera driver for the Apple Studio Display XDR so that its camera (with Center Stage and zoom) works on Windows.
+
+What the setup does:
+  - adds the OpenBootProject driver signing certificate to this PC's Trusted Root and Trusted Publisher stores,
+    but only if it is not already there (Windows needs this to accept the driver without Test Mode);
+  - installs the driver package and the camera source files in C:\ProgramData\XdrCam;
+  - switches the display to the USB configuration that carries the camera's HEVC stream, and restarts its USB interfaces and the camera service.
+
+Uninstall (Settings > Apps) removes all of it, and removes the certificate only if this setup added it.
+Your cameras may flicker for a few seconds while the driver is installed.

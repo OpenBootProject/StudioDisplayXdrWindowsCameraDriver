@@ -1,0 +1,13 @@
+﻿build/
+cert/
+*.pfx
+*.key
+*.obj
+*.exe
+*.dll
+*.lib
+*.exp
+*.cat
+*.bmp
+*.hevc
+*.log
